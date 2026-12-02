@@ -15,8 +15,8 @@ The retail order escrow of the Paycrest protocol.
 
 - **Offramp** (`createOrder` / `createOrderWithPayees` → `settleOut` / `refund`): a sender locks
   `amount + senderFee` of a supported token. Each order is bound to a payee list, at creation or once afterwards by
-  the aggregator (`setPayees`); the aggregator settles the order in percentage splits to addresses in that list,
-  or refunds it.
+  the payee binder (`setPayees`); the aggregator settles the order in percentage splits to addresses in that list,
+  or refunds it. While settlement is frozen, the owner may replace an open order's list (`rebindPayees`, P19).
 - **Onramp** (`settleIn`): a provider pays `amount + senderFee` in and the Gateway forwards it at once: the
   principal (less the treasury fee) to the recipient, the treasury fee (less the provider's rebate) to the
   treasury, the rebate back to the provider, and the sender fee split between the sender-fee recipient and the
@@ -93,8 +93,9 @@ Fee settings are read when money moves (settlement time), not when the order was
   the rest; together exactly `f`.
 - **P12 Token conservation.** At all times, for each token, the Gateway's balance equals the sum over open
   (neither fulfilled nor refunded) orders of `remaining amount + senderFee`. No flow leaks or creates tokens.
-- **P13 Pause.** While paused, `createOrder`, `createOrderWithPayees` and `settleIn` revert; `settleOut` and
-  `refund` of existing orders still work, so a pause stops new money in without trapping open orders.
+- **P13 Pause.** While paused, `createOrder`, `createOrderWithPayees` and `settleIn` revert; while paused but not
+  frozen, `settleOut` and `refund` of existing orders still work, so a pause stops new money in without trapping
+  open orders. A freeze (P18) stops them whether or not the Gateway is paused.
 - **P14 Setting bounds.** Fee settings above `MAX_BPS` or for an unsupported token revert; a rebate cap above
   `MAX_BPS` reverts; zero addresses (except `setGuardian` and `setPayeeBinder`, where zero removes the role)
   and a token status other than 1 or 2 revert; setting the treasury or aggregator to its current value reverts;
@@ -122,8 +123,8 @@ Fee settings are read when money moves (settlement time), not when the order was
   one, else the `settleIn` record at the key, so a created order always reads as itself. No `settleIn` order, at
   its key or at a pre-upgrade raw id, can be settled or refunded.
 - **P18 Settlement freeze.** While settlement is frozen, `settleOut`, `refund` and `setPayees` revert, so no
-  escrowed order funds leave the Gateway (the owner may still repair lists with `rebindPayees`, P19); `freezeSettlement` reverts if already frozen and `unfreezeSettlement`
-  if not. A freeze does not stop `createOrder` / `createOrderWithPayees` or `settleIn` (that is the pause, P13):
+  escrowed order funds leave the Gateway (the owner may still repair lists with `rebindPayees`, P19);
+  `freezeSettlement` reverts if already frozen and `unfreezeSettlement` if not. A freeze does not stop `createOrder` / `createOrderWithPayees` or `settleIn` (that is the pause, P13):
   `settleIn` still pulls the caller's tokens and pays them out in the same call, without touching escrow. After
   the owner unfreezes, open orders settle and refund as before.
 - **P19 Payee binding.** An order's payee list is bound by `createOrderWithPayees`, or by the payee binder's

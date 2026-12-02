@@ -607,6 +607,14 @@ contract GatewayTest is GatewayBase {
 		vm.expectRevert('Pausable: paused');
 		gateway.settleIn(bytes32(uint256(5)), address(token), 1, address(0), 0, recipient, 1, 0);
 
+		// Paused and frozen: the freeze still holds escrow (P18).
+		gateway.freezeSettlement();
+		vm.expectRevert('SettlementFrozen');
+		_settleOut(a, provider, uint64(MAX_BPS), 0);
+		vm.expectRevert('SettlementFrozen');
+		_refund(b, 0);
+		gateway.unfreezeSettlement();
+
 		assertTrue(_settleOut(a, provider, uint64(MAX_BPS), 0), 'open orders still settle');
 		assertTrue(_refund(b, 0), 'open orders still refund');
 

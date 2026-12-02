@@ -173,7 +173,8 @@ interface IGateway {
 	/**
 	 * @notice Locks the sender's amount of token into Gateway and binds the addresses the order may settle to.
 	 * @dev Same requirements as {createOrder}, plus: `_payees` holds 1 to MAX_PAYEES addresses, none of them zero.
-	 * The list is fixed for the life of the order; `settleOut` pays only an address in it.
+	 * `settleOut` pays only an address in the list. The list does not change, except that the owner may replace it
+	 * with `rebindPayees` while settlement is frozen; settlement then resumes against the new list.
 	 * @param _payees The provider payout addresses the order may be settled to.
 	 * @return _orderId The ID of the order.
 	 */

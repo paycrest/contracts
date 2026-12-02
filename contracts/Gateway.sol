@@ -25,7 +25,7 @@ contract Gateway is IGateway, GatewaySettingManager, PausableUpgradeable {
 
 	mapping(bytes32 => Order) private order;
 	mapping(address => uint256) private _nonce;
-	// keccak256(abi.encode(payees)) of each order's payee list; zero until it is bound. Set once, never changed.
+	// keccak256(abi.encode(payees)) of each order's payee list; zero until bound. Only the owner's rebindPayees (frozen) replaces it.
 	mapping(bytes32 => bytes32) private _payeesHash;
 	// While true, settleOut, refund and setPayees revert. Only the owner clears it.
 	bool private _settlementFrozen;
