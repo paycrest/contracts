@@ -61,9 +61,9 @@ Fee settings are read when money moves (settlement time), not when the order was
   `setPayees` reverts for every caller but the payee binder, and for everyone while no binder is set (the zero
   address). The two are never the same key (P14), so neither the binder key nor the aggregator key alone can both
   bind the list of another sender's order and settle it. The owner is outside this guarantee: it can bind any
-  open order's list with `rebindPayees` while frozen and can name any address, itself included, as the aggregator.
-  The aggregator, like anyone, may create its own order with `createOrderWithPayees` and so bind and settle that
-  order; it holds only the aggregator's own funds.
+  open order's list with `rebindPayees` while frozen and can name any address but the payee binder, itself
+  included, as the aggregator (P14). The aggregator, like anyone, may create its own order with
+  `createOrderWithPayees` and so bind and settle that order; it holds only the aggregator's own funds.
 - **P3 Initialization.** The implementation cannot be initialized; the proxy's `initialize` runs once and sets
   `MAX_BPS = 100_000`, the owner to the initializer, unpaused.
 - **P4 Order creation.** `createOrder` pulls exactly `amount + senderFee` from the caller and records the order
