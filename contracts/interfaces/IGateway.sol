@@ -87,7 +87,8 @@ interface IGateway {
 	);
 
 	/**
-	 * @dev Emitted when an order's payee list is bound, at creation or by the aggregator.
+	 * @dev Emitted when an order's payee list is bound: at creation, by the payee binder (`setPayees`), or by the
+	 * owner while settlement is frozen (`rebindPayees`).
 	 * @param orderId The ID of the order.
 	 * @param payees The addresses `settleOut` may pay for this order.
 	 */
@@ -174,7 +175,8 @@ interface IGateway {
 	 * @notice Locks the sender's amount of token into Gateway and binds the addresses the order may settle to.
 	 * @dev Same requirements as {createOrder}, except that it stays available while {isPayeesRequired} is true
 	 * (when plain `createOrder` reverts), plus: `_payees` holds 1 to MAX_PAYEES addresses, none of them zero.
-	 * `settleOut` pays only an address in the list. The list does not change, except that the owner may replace it
+	 * The list restricts the liquidity provider `settleOut` pays; the treasury fee and the sender fee go to their own
+	 * recipients. The list does not change, except that the owner may replace it
 	 * with `rebindPayees` while settlement is frozen; settlement then resumes against the new list.
 	 * @param _payees The provider payout addresses the order may be settled to.
 	 * @return _orderId The ID of the order.

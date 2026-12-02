@@ -16,7 +16,8 @@ The retail order escrow of the Paycrest protocol.
 - **Offramp** (`createOrder` / `createOrderWithPayees` → `settleOut` / `refund`): a sender locks
   `amount + senderFee` of a supported token. Each order is bound to a payee list, at creation or once afterwards by
   the payee binder (`setPayees`); the aggregator settles the order in percentage splits to addresses in that list,
-  or refunds it. While settlement is frozen, the owner may replace an open order's list (`rebindPayees`, P19).
+  or refunds it. While settlement is frozen, the owner may bind or replace an open order's list (`rebindPayees`,
+  P19).
 - **Onramp** (`settleIn`): a provider pays `amount + senderFee` in and the Gateway forwards it at once: the
   principal (less the treasury fee) to the recipient, the treasury fee (less the provider's rebate) to the
   treasury, the rebate back to the provider, and the sender fee split between the sender-fee recipient and the
@@ -58,9 +59,11 @@ Fee settings are read when money moves (settlement time), not when the order was
   `renounceOwnership` always reverts, so a freeze or pause can always be lifted.
 - **P2 Settlement and binding roles.** `settleOut` and `refund` revert for every caller but the aggregator;
   `setPayees` reverts for every caller but the payee binder, and for everyone while no binder is set (the zero
-  address). The two are never the same key (P14), so no single key can both bind the list of another sender's
-  order and settle it. The aggregator, like anyone, may create its own order with `createOrderWithPayees` and so
-  bind and settle that order; it holds only the aggregator's own funds.
+  address). The two are never the same key (P14), so neither the binder key nor the aggregator key alone can both
+  bind the list of another sender's order and settle it. The owner is outside this guarantee: it can bind any
+  open order's list with `rebindPayees` while frozen and can name any address, itself included, as the aggregator.
+  The aggregator, like anyone, may create its own order with `createOrderWithPayees` and so bind and settle that
+  order; it holds only the aggregator's own funds.
 - **P3 Initialization.** The implementation cannot be initialized; the proxy's `initialize` runs once and sets
   `MAX_BPS = 100_000`, the owner to the initializer, unpaused.
 - **P4 Order creation.** `createOrder` pulls exactly `amount + senderFee` from the caller and records the order
@@ -131,8 +134,9 @@ Fee settings are read when money moves (settlement time), not when the order was
 - **P19 Payee binding.** An order's payee list is bound by `createOrderWithPayees`, or by the payee binder's
   `setPayees` on an existing, open (neither fulfilled nor refunded) order that has none, and is not changed
   after that except by the owner's `rebindPayees`, which binds or replaces the list of an existing, open order
-  and reverts unless settlement is frozen, so once settlement is frozen nothing more settles to a wrongly bound
-  list until it is repaired; a split paid before the freeze is not reversed.
+  and reverts unless settlement is frozen, so nothing settles to a wrongly bound list while the freeze is active.
+  Unfreezing without a rebind lets settlement resume against the same list, and a split paid before the freeze is
+  not reversed.
   A list holds 1 to
   `MAX_PAYEES` (8) addresses, none zero; the Gateway stores `keccak256(abi.encode(payees))` and emits the list in
   `OrderPayeesSet`. `settleOut` reverts unless a list is bound, the `_payees` argument hashes to it (same
