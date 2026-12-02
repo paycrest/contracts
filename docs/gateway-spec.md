@@ -29,7 +29,7 @@ The retail order escrow of the Paycrest protocol.
 | owner (`Ownable2Step`) | support/unsupport tokens; set treasury, aggregator, guardian, payee binder and the rebate cap; set per-token fee settings; pause/unpause; freeze/unfreeze settlement; rebind an open order's payees while frozen (`rebindPayees`); turn plain `createOrder` off (`setPayeesRequired`); transfer ownership (two-step) | settle or refund orders, renounce ownership |
 | guardian (optional) | pause; freeze settlement | unpause, unfreeze, change any setting |
 | payee binder (optional) | bind the payee list of an open order that has none (`setPayees`) | settle, refund, rebind a list; be the aggregator |
-| aggregator | `settleOut` to a bound payee and `refund` open orders | bind a list, create, change settings |
+| aggregator | `settleOut` to a bound payee and `refund` open orders; create orders like anyone | bind a list with `setPayees` or `rebindPayees`, change settings |
 | anyone | `createOrder` / `createOrderWithPayees` (supported token, not paused); `settleIn` (supported token, not paused) | settle or refund an order |
 | treasury | receives fees | — |
 
@@ -58,8 +58,9 @@ Fee settings are read when money moves (settlement time), not when the order was
   `renounceOwnership` always reverts, so a freeze or pause can always be lifted.
 - **P2 Settlement and binding roles.** `settleOut` and `refund` revert for every caller but the aggregator;
   `setPayees` reverts for every caller but the payee binder, and for everyone while no binder is set (the zero
-  address). The two are never the same key (P14), so no single key can both bind an order's list and settle
-  it.
+  address). The two are never the same key (P14), so no single key can both bind the list of another sender's
+  order and settle it. The aggregator, like anyone, may create its own order with `createOrderWithPayees` and so
+  bind and settle that order; it holds only the aggregator's own funds.
 - **P3 Initialization.** The implementation cannot be initialized; the proxy's `initialize` runs once and sets
   `MAX_BPS = 100_000`, the owner to the initializer, unpaused.
 - **P4 Order creation.** `createOrder` pulls exactly `amount + senderFee` from the caller and records the order
@@ -130,12 +131,14 @@ Fee settings are read when money moves (settlement time), not when the order was
 - **P19 Payee binding.** An order's payee list is bound by `createOrderWithPayees`, or by the payee binder's
   `setPayees` on an existing, open (neither fulfilled nor refunded) order that has none, and is not changed
   after that except by the owner's `rebindPayees`, which binds or replaces the list of an existing, open order
-  and reverts unless settlement is frozen, so a wrongly bound list is repaired before anything settles to it.
+  and reverts unless settlement is frozen, so once settlement is frozen nothing more settles to a wrongly bound
+  list until it is repaired; a split paid before the freeze is not reversed.
   A list holds 1 to
   `MAX_PAYEES` (8) addresses, none zero; the Gateway stores `keccak256(abi.encode(payees))` and emits the list in
   `OrderPayeesSet`. `settleOut` reverts unless a list is bound, the `_payees` argument hashes to it (same
   addresses, same order) and `_liquidityProvider` is in it, so no call, by the aggregator or anyone, pays an
-  order to an address outside its bound list. Splits may pay different addresses of the same list. `refund`
+  order's provider share to an address outside its bound list. The list restricts only `_liquidityProvider`: the
+  treasury fee goes to the treasury and, on the last split, the sender fee to the order's sender-fee recipient. Splits may pay different addresses of the same list. `refund`
   needs no list: its destination is the order's own refund address.
 - **P20 Plain createOrder switch.** While the owner has set `setPayeesRequired(true)`, `createOrder` reverts with
   `PayeesRequired` and every new order must bind its list through `createOrderWithPayees`; nothing else changes,
