@@ -1,0 +1,121 @@
+name: Gateway upgrade
+
+# Upgrade safety for contracts/Gateway.sol (gateway-upgrade-verify.mk), on every pull request and every push to main:
+#   upgrade       the previous Gateway, deployed behind a proxy with orders in every state, is upgraded to this one;
+#                 OpenZeppelin's validator compares the two layouts, every view and top-level slot must read the
+#                 same, new variables must start in empty slots, and the old orders must still settle and refund.
+#   upgrade-fork  each live Gateway proxy is upgraded on a fork with its real ProxyAdmin owner, with the same checks.
+#
+# "Previous" is the base branch for a pull request and the commit before the push on main. Toolchain as in
+# gateway-verify.yml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# The jobs only read the repo and run tests; they publish nothing.
+permissions:
+  contents: read
+
+concurrency:
+  group: gateway-upgrade-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          # The previous Gateway's sources come from history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: yarn
+
+      - name: Install node modules (OpenZeppelin sources + upgrades validator)
+        run: yarn install --frozen-lockfile
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.8.1
+
+      - name: Pick the previous Gateway
+        id: ref
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            ref=$(git merge-base "origin/$BASE_REF" HEAD)
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            ref=$BEFORE
+          else
+            ref=$(git rev-parse HEAD^)
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: make gw-upgrade
+        env:
+          GW_UPGRADE_REF: ${{ steps.ref.outputs.ref }}
+        run: make gw-upgrade GW_UPGRADE_REF="$GW_UPGRADE_REF"
+
+  upgrade-fork:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Repository secrets override the public endpoints when set (pull requests from forks get the public ones).
+      GW_FORK_RPC_BASE: ${{ secrets.GW_FORK_RPC_BASE || 'https://mainnet.base.org' }}
+      GW_FORK_RPC_ARBITRUM: ${{ secrets.GW_FORK_RPC_ARBITRUM || 'https://arb1.arbitrum.io/rpc' }}
+      GW_FORK_RPC_BSC: ${{ secrets.GW_FORK_RPC_BSC || 'https://bsc-dataseed.binance.org' }}
+      GW_FORK_RPC_CELO: ${{ secrets.GW_FORK_RPC_CELO || 'https://forno.celo.org' }}
+      GW_FORK_RPC_ETHEREUM: ${{ secrets.GW_FORK_RPC_ETHEREUM || 'https://ethereum-rpc.publicnode.com' }}
+      GW_FORK_RPC_POLYGON: ${{ secrets.GW_FORK_RPC_POLYGON || 'https://polygon-bor-rpc.publicnode.com' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: yarn
+
+      - name: Install node modules
+        run: yarn install --frozen-lockfile
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.8.1
+
+      - name: Pick the previous Gateway
+        id: ref
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            ref=$(git merge-base "origin/$BASE_REF" HEAD)
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            ref=$BEFORE
+          else
+            ref=$(git rev-parse HEAD^)
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      # The previous Gateway is built here only for the list of new-variable slots; the live proxies are the
+      # real "before".
+      - name: make gw-upgrade-fork
+        env:
+          GW_UPGRADE_REF: ${{ steps.ref.outputs.ref }}
+        run: make gw-upgrade-fork GW_UPGRADE_REF="$GW_UPGRADE_REF"
