@@ -34,6 +34,7 @@
     "@nomicfoundation/hardhat-typechain": "3.0.1",
     "@nomicfoundation/hardhat-verify": "3.0.9",
     "@nomicfoundation/ignition-core": "3.0.9",
+    "@openzeppelin/upgrades-core": "1.48.0",
     "@types/chai": "^5.2.3",
     "@types/mocha": "^10.0.10",
     "chai": "^6.2.2",

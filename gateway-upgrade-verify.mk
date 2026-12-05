@@ -34,9 +34,12 @@ gw-upgrade-ref: ## Export the previous Gateway's contracts/ (GW_UPGRADE_REF) to 
 	rm -rf ./out_upgrade/build-info
 	$(GW_UPGRADE_ENV) $(FORGE) build --build-info
 
+# missing-initializer: GatewaySettingManager has no initializer of its own; Gateway.initialize calls its parent's
+# (__Ownable2Step_init) directly. Allowed here rather than annotated in the contract, whose line numbers the
+# slither triage database keys on.
 gw-upgrade: gw-upgrade-ref ## Upgrade the previous Gateway to this one with live state + OZ upgrade validator
 	$(OZ_UPGRADES_CLI) validate out_upgrade/build-info --contract contracts/Gateway.sol:Gateway \
-		--reference $(GW_UPGRADE_DIR)/contracts/Gateway.sol:Gateway
+		--reference $(GW_UPGRADE_DIR)/contracts/Gateway.sol:Gateway --unsafeAllow missing-initializer
 	@slots=$$($(PY) scripts/gateway-new-slots.py) || exit 1; echo "new variable slots: $${slots:-none}"; \
 	$(GW_UPGRADE_ENV) GW_NEW_SLOTS="$$slots" $(FORGE) test --match-path 'test/upgrade/GatewayUpgrade.t.sol' -vv
 
