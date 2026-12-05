@@ -20,3 +20,7 @@ out/
 cache_forge/
 .venv/
 lcov.info
+# Gateway upgrade gate (gateway-upgrade-verify.mk)
+upgrade-ref/
+out_upgrade/
+cache_forge_upgrade/

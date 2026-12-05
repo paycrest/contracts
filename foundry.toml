@@ -37,6 +37,14 @@ depth = 64
 fail_on_revert = true
 call_override = false
 
+# `make gw-upgrade` / `make gw-upgrade-fork` (gateway-upgrade-verify.mk): the upgrade tests, which also build the
+# previous Gateway that the Makefile exports to upgrade-ref/. Kept out of the default build, which has no upgrade-ref/.
+[profile.upgrade]
+test = "test/upgrade"
+out = "out_upgrade"
+cache_path = "cache_forge_upgrade"
+extra_output = ["storageLayout"]
+
 # `FOUNDRY_PROFILE=ci make <name>-verify` — heavier fuzz/invariant budgets for the required check.
 [profile.ci]
 fuzz = { runs = 10000, max_test_rejects = 262144 }
