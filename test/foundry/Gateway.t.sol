@@ -763,6 +763,29 @@ contract GatewayTest is GatewayBase {
 		assertEq(uint256(vm.load(g, bytes32(uint256(205)))) & 0xff, 0, '_paused @205 untouched');
 	}
 
+	/// With every variable set, old and new, nothing is written into what is left of either gap: slots 158-204
+	/// (GatewaySettingManager, 47 left) and 259-306 (Gateway, 48 left). A variable that spilled into a gap would
+	/// collide with the next one appended there.
+	function test_P16_remainingGapSlotsStayEmpty() public {
+		address g = address(gateway);
+		_setFees(123, 456);
+		gateway.setGuardian(address(uint160(0x6A2D)));
+		gateway.setMaxRebatePercent(uint64(MAX_BPS));
+		bytes32 id = _create(alice, 1000, 7, feeRecipient, refundTo);
+		gateway.transferOwnership(bob);
+		gateway.freezeSettlement();
+		gateway.setPayeesRequired(true);
+		gateway.pause();
+		assertTrue(gateway.getOrderPayeesHash(id) != bytes32(0));
+
+		for (uint256 slot = 158; slot <= 204; ++slot) {
+			assertEq(vm.load(g, bytes32(slot)), bytes32(0), string.concat('GatewaySettingManager gap slot ', vm.toString(slot)));
+		}
+		for (uint256 slot = 259; slot <= 306; ++slot) {
+			assertEq(vm.load(g, bytes32(slot)), bytes32(0), string.concat('Gateway gap slot ', vm.toString(slot)));
+		}
+	}
+
 	/* ==================================================================================== P17 */
 
 	function _key(bytes32 id) internal pure returns (bytes32) {
