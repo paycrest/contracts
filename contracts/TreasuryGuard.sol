@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.18;
 
+import {ECDSA} from '@openzeppelin/contracts/utils/cryptography/ECDSA.sol';
+import {EIP712} from '@openzeppelin/contracts/utils/cryptography/EIP712.sol';
 import {ISafeGuard, ISafeView, IERC165, Operation} from './interfaces/ISafe.sol';
 
 /**
@@ -16,11 +18,13 @@ import {ISafeGuard, ISafeView, IERC165, Operation} from './interfaces/ISafe.sol'
  *
  * Every co-signature also expires on-chain. A Safe transaction has no deadline of its own, so the co-signer
  * appends a deadline attestation after the signatures Safe checks: the last 97 bytes of `signatures` are
- * `uint256 deadline ‖ r ‖ s ‖ v`, the co-signer's ECDSA signature over `deadlineDigest(safeTxHash, deadline)`.
+ * `uint256 deadline ‖ r ‖ s ‖ v`, the co-signer's ECDSA signature over `deadlineDigest(safeTxHash, deadline)`, an
+ * EIP-712 typed-data hash bound to this guard's domain (name "Paycrest TreasuryGuard", version "1", the chain
+ * and this contract's address).
  * The guard refuses the transaction once `block.timestamp > deadline`, so a co-signature that expired off-chain
  * (or was superseded after expiring) can't be executed later by whoever holds it. Safe itself ignores bytes past
  * the signatures it reads, so the attestation doesn't change Safe's own check. The co-signer must be an EOA:
- * the attestation is recovered with `ecrecover`.
+ * the attestation is recovered with OpenZeppelin's `ECDSA.tryRecover`, which refuses high-`s` signatures.
  *
  * Module transactions (`execTransactionFromModule`) never call a guard in Safe v1.4.1. The treasury's recovery
  * path is a module (a timelocked Zodiac Delay controlled by the business's admins), so recovery works without
@@ -33,8 +37,8 @@ import {ISafeGuard, ISafeView, IERC165, Operation} from './interfaces/ISafe.sol'
  * The guard trusts Safe's own signature check, which runs before `checkTransaction`: it only identifies which
  * owner each counted signature belongs to, using the same encoding rules as `Safe.checkNSignatures`.
  */
-contract TreasuryGuard is ISafeGuard {
-	/// @notice EIP-712-style type hash of the deadline attestation.
+contract TreasuryGuard is ISafeGuard, EIP712 {
+	/// @notice EIP-712 type hash of the deadline attestation.
 	bytes32 public constant DEADLINE_TYPEHASH = keccak256('TreasuryDeadline(bytes32 safeTxHash,uint256 deadline)');
 	/// @notice Length of the attestation at the end of `signatures`: deadline (32) ‖ r (32) ‖ s (32) ‖ v (1).
 	uint256 public constant ATTESTATION_LENGTH = 97;
@@ -69,10 +73,14 @@ contract TreasuryGuard is ISafeGuard {
 	/// @notice A normal-path transaction left the Safe with a fallback handler (P17).
 	error FallbackHandlerSet(address safe, address handler);
 
-	/// @notice The digest the co-signer signs to give the Safe transaction `safeTxHash` a deadline. `safeTxHash`
-	/// already commits to the chain, the Safe and the nonce.
-	function deadlineDigest(bytes32 safeTxHash, uint256 deadline) public pure returns (bytes32) {
-		return keccak256(abi.encode(DEADLINE_TYPEHASH, safeTxHash, deadline));
+	/// @dev The guard is not behind a proxy, so the domain OpenZeppelin caches at construction is this contract's.
+	constructor() EIP712('Paycrest TreasuryGuard', '1') {}
+
+	/// @notice The digest the co-signer signs to give the Safe transaction `safeTxHash` a deadline: the EIP-712
+	/// hash of `TreasuryDeadline(safeTxHash, deadline)` in this guard's domain. `safeTxHash` already commits to the
+	/// chain, the Safe and the nonce; the domain binds the attestation to this guard as well.
+	function deadlineDigest(bytes32 safeTxHash, uint256 deadline) public view returns (bytes32) {
+		return _hashTypedDataV4(keccak256(abi.encode(DEADLINE_TYPEHASH, safeTxHash, deadline)));
 	}
 
 	/// @notice The co-signer `safe` registered, or the zero address.
@@ -190,7 +198,9 @@ contract TreasuryGuard is ISafeGuard {
 			s := mload(add(p, 0x40))
 			v := byte(0, mload(add(p, 0x60)))
 		}
-		if (ecrecover(deadlineDigest(txHash, deadline), v, r, s) != cosigner) {
+		// tryRecover, not raw ecrecover: a malformed or high-`s` attestation is an error, never address(0).
+		(address signer, ECDSA.RecoverError err) = ECDSA.tryRecover(deadlineDigest(txHash, deadline), v, r, s);
+		if (err != ECDSA.RecoverError.NoError || signer != cosigner) {
 			revert InvalidDeadlineAttestation(msg.sender, cosigner);
 		}
 		// solhint-disable-next-line not-rely-on-time

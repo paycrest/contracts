@@ -45,6 +45,8 @@ contract TreasuryVectors is TreasuryBase {
 		vm.serializeString(meta, 'source', 'contracts/script/TreasuryVectors.s.sol on Safe v1.4.1 (SafeL2) + TreasuryGuard');
 		vm.serializeUint(meta, 'chainId', block.chainid);
 		vm.serializeAddress(meta, 'safe', address(treasury));
+		// The deadline digest is EIP-712 in the guard's domain, so verifiers need the guard's address.
+		vm.serializeAddress(meta, 'guard', address(guard));
 		vm.serializeAddress(meta, 'member', member);
 		vm.serializeAddress(meta, 'cosigner', cosigner);
 		vm.serializeAddress(meta, 'passkey', address(passkey));

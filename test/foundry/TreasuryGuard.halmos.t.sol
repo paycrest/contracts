@@ -14,8 +14,9 @@ import {ISafeGuard, IERC165, Operation} from '../../contracts/interfaces/ISafe.s
  * hash, like Safe). Signatures are symbolic 65-byte parts. Halmos models `ecrecover` as an uninterpreted
  * function, so "signer i is the co-signer" is a free choice of the solver unless the property pins it; checks
  * compare the guard's verdict with a plain-Solidity reference of Safe's owner-identification rules. The
- * deadline attestation (the last 97 bytes) is symbolic too; "it is the co-signer's, for this transaction, and not
- * expired" is part of each reference verdict, so every check also covers P15 and P16.
+ * deadline attestation (the last 97 bytes) is symbolic too; "it is the co-signer's low-`s` signature over this
+ * transaction's EIP-712 deadline digest, and not expired" is part of each reference verdict, so every check also
+ * covers P15 and P16.
  *
  * What the Foundry suite covers instead: the real Safe's own signature check (Halmos can't run the deployed
  * bytecode with symbolic signatures in reasonable time), and that the real Safe's `getTransactionHash` agrees
@@ -25,6 +26,8 @@ contract TreasuryGuardHalmos is Test {
 	TreasuryGuard internal guard;
 	address internal constant COSIGNER = address(0xC0516);
 	bytes4 internal constant GUARD_ID = 0xe6d7a83a;
+	/// secp256k1 order / 2: the largest `s` OpenZeppelin's `ECDSA.tryRecover` accepts.
+	uint256 internal constant HALF_ORDER = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
 
 	uint256 internal threshold;
 	uint256 internal safeNonce;
@@ -120,10 +123,22 @@ contract TreasuryGuardHalmos is Test {
 		return bytes.concat(bytes32(a.deadline), a.r, a.s, bytes1(a.v));
 	}
 
-	/// Reference for P15 + P16: the attestation is the co-signer's over this transaction's hash, not expired.
+	/// Reference for P15 + P16: the attestation is the co-signer's low-`s` signature over the EIP-712 digest of this
+	/// transaction's hash and deadline in the guard's domain, and not expired.
 	function _attested(bytes32 h, Att memory a) internal view returns (bool) {
-		bytes32 digest = keccak256(abi.encode(keccak256('TreasuryDeadline(bytes32 safeTxHash,uint256 deadline)'), h, a.deadline));
-		return ecrecover(digest, a.v, a.r, a.s) == COSIGNER && block.timestamp <= a.deadline;
+		bytes32 domain = keccak256(
+			abi.encode(
+				keccak256('EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)'),
+				keccak256('Paycrest TreasuryGuard'),
+				keccak256('1'),
+				block.chainid,
+				address(guard)
+			)
+		);
+		bytes32 digest = keccak256(
+			abi.encodePacked('\x19\x01', domain, keccak256(abi.encode(keccak256('TreasuryDeadline(bytes32 safeTxHash,uint256 deadline)'), h, a.deadline)))
+		);
+		return uint256(a.s) <= HALF_ORDER && ecrecover(digest, a.v, a.r, a.s) == COSIGNER && block.timestamp <= a.deadline;
 	}
 
 	/// An approved-hash part for a fixed owner that is not the co-signer.

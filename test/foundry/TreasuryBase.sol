@@ -367,19 +367,34 @@ abstract contract TreasuryBase is Test {
 	}
 
 	/// @dev The deadline digest, computed here independently of the guard (no external call, so it is safe to
-	/// use inside an `expectRevert`).
-	function _deadlineDigest(bytes32 h, uint256 deadline) internal pure returns (bytes32) {
-		return keccak256(abi.encode(keccak256('TreasuryDeadline(bytes32 safeTxHash,uint256 deadline)'), h, deadline));
+	/// use inside an `expectRevert`): EIP-712 over `TreasuryDeadline(safeTxHash, deadline)` in the guard's domain.
+	function _deadlineDigest(bytes32 h, uint256 deadline) internal view returns (bytes32) {
+		return _deadlineDigestFor(address(guard), block.chainid, h, deadline);
+	}
+
+	/// @dev The deadline digest for a guard at `verifyingContract` on `chainId`.
+	function _deadlineDigestFor(address verifyingContract, uint256 chainId, bytes32 h, uint256 deadline) internal pure returns (bytes32) {
+		bytes32 domain = keccak256(
+			abi.encode(
+				keccak256('EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)'),
+				keccak256('Paycrest TreasuryGuard'),
+				keccak256('1'),
+				chainId,
+				verifyingContract
+			)
+		);
+		bytes32 structHash = keccak256(abi.encode(keccak256('TreasuryDeadline(bytes32 safeTxHash,uint256 deadline)'), h, deadline));
+		return keccak256(abi.encodePacked('\x19\x01', domain, structHash));
 	}
 
 	/// @dev The co-signer's deadline attestation for `h`: deadline ‖ r ‖ s ‖ v, signed with `pk`.
-	function _attestation(uint256 pk, bytes32 h, uint256 deadline) internal pure returns (bytes memory) {
+	function _attestation(uint256 pk, bytes32 h, uint256 deadline) internal view returns (bytes memory) {
 		(uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, _deadlineDigest(h, deadline));
 		return bytes.concat(bytes32(deadline), r, s, bytes1(v));
 	}
 
 	/// @dev `sigs` (as `_sign` packed them, with an attestation at the end) with that attestation replaced.
-	function _reattest(bytes memory sigs, uint256 pk, bytes32 h, uint256 deadline) internal pure returns (bytes memory) {
+	function _reattest(bytes memory sigs, uint256 pk, bytes32 h, uint256 deadline) internal view returns (bytes memory) {
 		return bytes.concat(_stripAttestation(sigs), _attestation(pk, h, deadline));
 	}
 

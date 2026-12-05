@@ -1144,12 +1144,61 @@ contract TreasuryGuardTest is TreasuryBase {
 		_exec(treasury, address(token), 0, data, Operation.Call, bytes.concat(sigs, bytes32(deadline), r, s, bytes1(v)));
 	}
 
-	/// The digest is the documented one (the co-signer service computes it independently).
+	/// The digest is the documented one (the co-signer service computes it independently): EIP-712 typed data
+	/// in the guard's own domain.
 	function test_P16_digestEncoding() public view {
 		assertEq(guard.DEADLINE_TYPEHASH(), keccak256('TreasuryDeadline(bytes32 safeTxHash,uint256 deadline)'));
 		bytes32 h = keccak256('tx');
-		assertEq(guard.deadlineDigest(h, 1_800_000_900), keccak256(abi.encode(guard.DEADLINE_TYPEHASH(), h, uint256(1_800_000_900))));
+		assertEq(guard.deadlineDigest(h, 1_800_000_900), _deadlineDigestFor(address(guard), block.chainid, h, 1_800_000_900));
+		(, string memory name, string memory version, uint256 chainId, address verifyingContract, , ) = guard.eip712Domain();
+		assertEq(name, 'Paycrest TreasuryGuard');
+		assertEq(version, '1');
+		assertEq(chainId, block.chainid);
+		assertEq(verifyingContract, address(guard));
 		assertEq(guard.ATTESTATION_LENGTH(), 97);
+	}
+
+	/// @dev The member + co-signer transfer the P16 domain and signature-shape tests attest, without its
+	/// attestation, and its Safe transaction hash.
+	function _p16Transfer() internal returns (bytes memory sigs, bytes32 h) {
+		bytes memory data = _transferData(recipient, 1e6);
+		sigs = _stripAttestation(_sign(treasury, _signers(_s(member), _s(cosigner)), address(token), 0, data, Operation.Call));
+		h = _hash(treasury, address(token), 0, data, Operation.Call);
+	}
+
+	/// @dev Execute the P16 transfer with `attestation` appended.
+	function _p16Exec(bytes memory sigs, bytes memory attestation) internal returns (bool) {
+		return _exec(treasury, address(token), 0, _transferData(recipient, 1e6), Operation.Call, bytes.concat(sigs, attestation));
+	}
+
+	/// The attestation is bound to this guard's domain: the co-signer's signature over the same transaction and
+	/// deadline for another guard address, or for another chain, is refused.
+	function test_P16_attestationBoundToGuardDomain() public {
+		(bytes memory sigs, bytes32 h) = _p16Transfer();
+		uint256 deadline = block.timestamp + 600;
+		bytes32[2] memory foreign = [
+			_deadlineDigestFor(address(0xBEEF), block.chainid, h, deadline),
+			_deadlineDigestFor(address(guard), block.chainid + 1, h, deadline)
+		];
+		for (uint256 i; i < foreign.length; i++) {
+			(uint8 v, bytes32 r, bytes32 s) = vm.sign(cosignerPk, foreign[i]);
+			vm.expectRevert(abi.encodeWithSelector(TreasuryGuard.InvalidDeadlineAttestation.selector, address(treasury), cosigner));
+			_p16Exec(sigs, bytes.concat(bytes32(deadline), r, s, bytes1(v)));
+		}
+	}
+
+	/// A high-`s` copy of the co-signer's own valid attestation (which raw `ecrecover` would accept) is refused:
+	/// the guard recovers it with `ECDSA.tryRecover`. The low-`s` original goes through.
+	function testFuzz_P16_highSAttestationRefused(uint256 deadline) public {
+		deadline = bound(deadline, block.timestamp, type(uint256).max);
+		(bytes memory sigs, bytes32 h) = _p16Transfer();
+		(uint8 v, bytes32 r, bytes32 s) = vm.sign(cosignerPk, _deadlineDigest(h, deadline));
+		bytes32 highS = bytes32(0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141 - uint256(s));
+		uint8 flipped = v == 27 ? 28 : 27;
+		assertEq(ecrecover(_deadlineDigest(h, deadline), flipped, r, highS), cosigner, 'the reshaped signature recovers to the co-signer');
+		vm.expectRevert(abi.encodeWithSelector(TreasuryGuard.InvalidDeadlineAttestation.selector, address(treasury), cosigner));
+		_p16Exec(sigs, bytes.concat(bytes32(deadline), r, highS, bytes1(flipped)));
+		assertTrue(_p16Exec(sigs, bytes.concat(bytes32(deadline), r, s, bytes1(v))));
 	}
 
 	/* ==================================================================================== P17 */
