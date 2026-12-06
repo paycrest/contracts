@@ -28,7 +28,10 @@ import {ISafeGuard, ISafeView, IERC165, Operation} from './interfaces/ISafe.sol'
  *
  * Module transactions (`execTransactionFromModule`) never call a guard in Safe v1.4.1. The treasury's recovery
  * path is a module (a timelocked Zodiac Delay controlled by the business's admins), so recovery works without
- * Paycrest, and can remove this guard or replace the co-signer if either ever misbehaves.
+ * Paycrest, and can remove this guard or replace the co-signer if either ever misbehaves. Only this guard
+ * enforces deadlines, and a module transaction doesn't consume the Safe nonce, so recovery that removes the guard
+ * must swap out the co-signer in the same transaction: otherwise every co-signature at the current nonce,
+ * expired ones included, could run again (spec, P7).
  *
  * One deployment serves every treasury: each Safe registers its own co-signer, keyed by the Safe's address,
  * by calling `setCosigner` from itself (in its setup, or later through a co-signed transaction or recovery).

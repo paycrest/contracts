@@ -608,8 +608,12 @@ contract TreasuryGuardTest is TreasuryBase {
 		assertEq(token.balanceOf(recipient), 250_000e6);
 	}
 
-	/// Recovery can remove the guard and replace the co-signer: Paycrest can't hold the treasury hostage.
+	/// Recovery can remove the guard and replace the co-signer: Paycrest can't hold the treasury hostage. Swapping
+	/// the co-signer out in the same transaction keeps a co-signature from before recovery dead once the guard is
+	/// gone (Safe refuses the old key).
 	function test_P7_recoveryRemovesGuardAndReplacesCosigner() public {
+		bytes memory stale = _transferData(recipient, 400_000e6);
+		bytes memory staleSigs = _sign(treasury, _signers(_s(member), _s(cosigner)), address(token), 0, stale, Operation.Call);
 		address[] memory tos = new address[](2);
 		bytes[] memory datas = new bytes[](2);
 		tos[0] = address(treasury);
@@ -622,8 +626,30 @@ contract TreasuryGuardTest is TreasuryBase {
 		delay.executeNextTx(multiSendCallOnly, 0, ms, Operation.DelegateCall);
 		assertEq(uint256(vm.load(address(treasury), GUARD_SLOT)), 0);
 		assertFalse(treasury.isOwner(cosigner));
+		vm.expectRevert(bytes('GS026'));
+		_exec(treasury, address(token), 0, stale, Operation.Call, staleSigs);
 		// Without the guard, two members (no Paycrest) can now act.
 		assertTrue(_signAndExec(treasury, _signers(_s(member), _s(address(passkey))), recipient, 1 ether, '', Operation.Call));
+	}
+
+	/// Why recovery must swap the co-signer out when it removes the guard: only the guard enforces deadlines, and a
+	/// module transaction doesn't consume the nonce, so removing the guard alone revives every co-signature at the
+	/// current nonce, including one the guard already refused as expired.
+	function test_P7_guardRemovalAloneRevivesExpiredCosignature() public {
+		bytes memory data = _transferData(recipient, 400_000e6);
+		bytes memory sigs = _sign(treasury, _signers(_s(member), _s(cosigner)), address(token), 0, data, Operation.Call);
+		uint256 nonceBefore = treasury.nonce();
+		vm.warp(block.timestamp + COSIGN_TTL + 1);
+		vm.expectPartialRevert(TreasuryGuard.CosignatureExpired.selector);
+		_exec(treasury, address(token), 0, data, Operation.Call, sigs);
+
+		bytes memory rm = abi.encodeCall(ISafeSetup.setGuard, (address(0)));
+		_queueRecovery(_signers(_s(admin2), _s(admin3)), address(treasury), 0, rm, Operation.Call);
+		vm.warp(block.timestamp + COOLDOWN);
+		delay.executeNextTx(address(treasury), 0, rm, Operation.Call);
+		assertEq(treasury.nonce(), nonceBefore, 'a module transaction leaves the nonce');
+		assertTrue(_exec(treasury, address(token), 0, data, Operation.Call, sigs), 'the expired co-signature runs');
+		assertEq(token.balanceOf(recipient), 400_000e6);
 	}
 
 	/* ==================================================================================== P8 */
