@@ -8,6 +8,15 @@ import {TreasurySetup} from '../../contracts/TreasurySetup.sol';
 import {ISafeSetup, ISafeView, ISafeGuard, IERC165, IDelay, Operation} from '../../contracts/interfaces/ISafe.sol';
 import {TreasuryBase, ISafe, MockPasskey, TestToken} from './TreasuryBase.sol';
 import {stdError} from 'forge-std/StdError.sol';
+import {VmSafe} from 'forge-std/Vm.sol';
+import {DeployTreasury} from '../../script/DeployTreasury.s.sol';
+
+/// @notice Exposes the deploy script's single-contract step.
+contract DeployTreasuryHarness is DeployTreasury {
+	function deployAt(bytes32 salt, bytes memory initCode, address expected) external returns (address) {
+		return _deploy(salt, initCode, expected);
+	}
+}
 
 /// @notice A contract that registers a co-signer but is not a Safe: it has no (or a broken) getTransactionHash.
 contract FakeSafe {
@@ -938,6 +947,101 @@ contract TreasuryGuardTest is TreasuryBase {
 
 	/// The singleton is part of the address: "Safe on Ethereum, SafeL2 elsewhere" would split the treasury
 	/// across two addresses, so every network uses SafeL2.
+	/// The deploy script puts the guard and the setup helper at the recorded addresses through the canonical
+	/// CREATE2 deployer: the same on every chain, idempotent, and usable by a treasury.
+	function test_P13_deterministicDeployment() public {
+		// `forge coverage` compiles without the optimizer, so the creation code (and its CREATE2 address) differs
+		// from the deployed build by design; `forge test` (the gate's treasury-test step) checks the addresses.
+		vm.skip(vm.isContext(VmSafe.ForgeContext.Coverage));
+		DeployTreasury d = new DeployTreasury();
+		address deployer = d.CREATE2_DEPLOYER();
+		assertEq(deployer, 0x4e59b44847b379578588920cA78FbF26c0B4956C);
+		assertEq(deployer.codehash, d.CREATE2_DEPLOYER_CODEHASH(), 'the canonical deterministic deployer');
+		uint256 snap = vm.snapshotState();
+		(address g, address s) = d.deploy();
+		assertEq(g, d.GUARD());
+		assertEq(s, d.SETUP());
+		assertGt(g.code.length, 0);
+		assertGt(s.code.length, 0);
+		bytes32 gh = g.codehash;
+		bytes32 sh = s.codehash;
+		(address g2, address s2) = d.deploy(); // already deployed: left as it is
+		assertEq(g2, g);
+		assertEq(s2, s);
+		assertEq(g.codehash, gh);
+		assertEq(s.codehash, sh);
+
+		vm.revertToState(snap);
+		vm.chainId(8453);
+		(g2, s2) = d.deploy();
+		assertEq(g2, g, 'same guard address on another chain');
+		assertEq(s2, s, 'same setup address on another chain');
+		assertEq(s2.codehash, sh, 'same setup code on another chain');
+
+		TreasurySetup.Config memory c = _config(_admins(), 2);
+		c.guard = g2;
+		bytes memory init = abi.encodeCall(
+			ISafeSetup.setup,
+			(
+				_owners3(member, address(passkey), cosigner),
+				2,
+				s2,
+				abi.encodeCall(TreasurySetup.setupTreasury, (c)),
+				address(0),
+				address(0),
+				0,
+				payable(address(0))
+			)
+		);
+		address t = factory.createProxyWithNonce(safeL2, init, 90);
+		assertEq(address(uint160(uint256(vm.load(t, GUARD_SLOT)))), g2);
+		assertEq(TreasuryGuard(g2).cosignerOf(t), cosigner);
+	}
+
+	/// The deploy script refuses a chain without the deployer, creation code that no longer derives the recorded
+	/// address, and a deployment that leaves no code.
+	function test_P13_deployScriptRefusals() public {
+		DeployTreasuryHarness d = new DeployTreasuryHarness();
+		address deployer = d.CREATE2_DEPLOYER();
+		bytes32 salt = d.SETUP_SALT();
+		address expected = d.SETUP();
+		bytes memory changed = abi.encodePacked(type(TreasurySetup).creationCode, uint8(0));
+		address derived = vm.computeCreate2Address(salt, keccak256(changed), deployer);
+		vm.expectRevert(abi.encodeWithSelector(DeployTreasury.UnexpectedAddress.selector, expected, derived));
+		d.deployAt(salt, changed, expected);
+
+		bytes memory reverts = hex'60006000fd'; // revert(0, 0)
+		address at = vm.computeCreate2Address(bytes32(0), keccak256(reverts), deployer);
+		vm.expectRevert(abi.encodeWithSelector(DeployTreasury.DeployFailed.selector, at));
+		d.deployAt(bytes32(0), reverts, at);
+		bytes memory empty = hex'60006000f3'; // return(0, 0): no runtime code
+		at = vm.computeCreate2Address(bytes32(0), keccak256(empty), deployer);
+		vm.expectRevert(abi.encodeWithSelector(DeployTreasury.DeployFailed.selector, at));
+		d.deployAt(bytes32(0), empty, at);
+
+		vm.etch(deployer, hex'00');
+		vm.expectRevert(DeployTreasury.NoCreate2Deployer.selector);
+		d.deploy();
+	}
+
+	/// A treasury naming a setup helper with no code can't be created (Safe reverts GS002), so before the helper is
+	/// deployed on a chain nothing can appear at the treasury's address there; CREATE2 then means only the real
+	/// helper can.
+	function test_P13_setupHelperWithoutCodeRefused() public {
+		ISafe t = ISafe(factory.createProxyWithNonce(safeL2, '', 91));
+		vm.expectRevert(bytes('GS002'));
+		ISafeSetup(address(t)).setup(
+			_owners3(member, address(passkey), cosigner),
+			2,
+			address(0x5E7),
+			abi.encodeCall(TreasurySetup.setupTreasury, (_config(_admins(), 2))),
+			address(0),
+			address(0),
+			0,
+			payable(address(0))
+		);
+	}
+
 	function test_P13_singletonChangesAddress() public view {
 		bytes memory init = _treasuryInitializer(_owners3(member, address(passkey), cosigner), 2, _config(_admins(), 2));
 		assertTrue(_predictSafe(safeL2, init, 42) != _predictSafe(safeL1, init, 42));
