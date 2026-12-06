@@ -82,6 +82,9 @@ contract TreasurySetup {
 	error RecoveryThresholdNotMajority(uint256 threshold, uint256 owners);
 	/// @notice The Delay mastercopy has no code on this chain.
 	error NoDelayMastercopy(address mastercopy);
+	/// @notice The co-signer is one of the recovery Safe's owners: recovery must work without Paycrest, and with
+	/// Paycrest among the admins it could queue treasury transactions that members can't cancel.
+	error CosignerIsRecoveryOwner(address cosigner);
 	/// @notice The timelock clone does not report the configuration it was set up with, or did not enable the
 	/// recovery Safe. (Getters only: this does not prove the mastercopy is Zodiac's Delay; see the spec, §4.)
 	error DelayNotConfigured(address delay);
@@ -111,6 +114,9 @@ contract TreasurySetup {
 		if (c.recoveryExpiration == 0) revert RecoveryExpirationRequired();
 		if (2 * c.recoveryThreshold <= c.recoveryOwners.length) {
 			revert RecoveryThresholdNotMajority(c.recoveryThreshold, c.recoveryOwners.length);
+		}
+		for (uint256 i = 0; i < c.recoveryOwners.length; ++i) {
+			if (c.recoveryOwners[i] == c.cosigner) revert CosignerIsRecoveryOwner(c.cosigner);
 		}
 		// A clone of an address without code accepts every call and does nothing: no timelock now, and anyone
 		// could initialise it once a mastercopy appears there.

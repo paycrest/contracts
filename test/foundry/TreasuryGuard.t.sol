@@ -1404,6 +1404,30 @@ contract TreasuryGuardTest is TreasuryBase {
 		assertEq(r.getThreshold(), 2);
 	}
 
+	/// The co-signer can't be a recovery owner, at any position or alone: recovery must work without Paycrest, and
+	/// with Paycrest among the admins it could queue treasury transactions that members can't cancel (cancelling
+	/// needs the co-signer too).
+	function test_P18_cosignerNotARecoveryOwner() public {
+		bool ok;
+		bytes memory ret;
+		for (uint256 i = 0; i < 3; ++i) {
+			address[] memory admins = _admins();
+			admins[i] = cosigner;
+			(ok, ret) = _setupFromHere(_config(admins, 2));
+			assertFalse(ok);
+			assertEq(ret, abi.encodeWithSelector(TreasurySetup.CosignerIsRecoveryOwner.selector, cosigner));
+		}
+		address[] memory only = new address[](1);
+		only[0] = cosigner;
+		(ok, ret) = _setupFromHere(_config(only, 1));
+		assertFalse(ok);
+		assertEq(ret, abi.encodeWithSelector(TreasurySetup.CosignerIsRecoveryOwner.selector, cosigner));
+		// Through the factory too.
+		bytes memory init = _treasuryInitializer(_owners3(member, address(passkey), cosigner), 2, _config(only, 1));
+		vm.expectRevert();
+		factory.createProxyWithNonce(safeL2, init, 82);
+	}
+
 	/// Delay at an address without code: refused before a clone is made (a clone of nothing accepts every call
 	/// and anyone could initialise it later).
 	function test_P18_codelessDelayMastercopyRefused() public {
